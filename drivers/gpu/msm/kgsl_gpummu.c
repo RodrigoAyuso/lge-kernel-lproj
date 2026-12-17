@@ -286,8 +286,12 @@ static void kgsl_ptpool_free(struct kgsl_ptpool *pool, void *addr)
 			memset(addr, 0, pool->ptsize);
 
 			if (chunk->dynamic &&
-				bitmap_empty(chunk->bitmap, chunk->count))
+				bitmap_empty(chunk->bitmap, chunk->count)) {
+				/* VEE3 V5: account for the removed dynamic chunk. */
+				pool->entries -= chunk->count;
+				pool->chunks--;
 				_kgsl_ptpool_rm_chunk(chunk);
+			}
 
 			break;
 		}

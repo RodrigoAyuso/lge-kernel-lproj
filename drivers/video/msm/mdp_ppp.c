@@ -1257,14 +1257,14 @@ int get_img(struct mdp_img *img, struct mdp_blit_req *req,
 		struct fb_info *info, unsigned long *start, unsigned long *len,
 		struct file **srcp_file, struct ion_handle **srcp_ihdl)
 {
-	int put_needed, fb_num, ret = 0;
+	int fb_num, ret = 0;
 	struct file *file;
 #ifdef CONFIG_MSM_MULTIMEDIA_USE_ION
 	struct msm_fb_data_type *mfd = (struct msm_fb_data_type *)info->par;
 #endif
 
 	if (req->flags & MDP_MEMORY_ID_TYPE_FB) {
-		file = fget_light(img->memory_id, &put_needed);
+		file = fget(img->memory_id);
 		if (file == NULL)
 			return -EINVAL;
 
@@ -1273,31 +1273,44 @@ int get_img(struct mdp_img *img, struct mdp_blit_req *req,
 			if (get_fb_phys_info(start, len, fb_num,
 				DISPLAY_SUBSYSTEM_ID)) {
 				pr_err("get_fb_phys_info() failed\n");
-				fput_light(file, put_needed);
+				fput(file);
+				*len = 0;
+				return -EINVAL;
 			} else {
+				if (!srcp_file) {
+					fput(file);
+					*len = 0;
+					return -EINVAL;
+				}
 				*srcp_file = file;
 			}
 
 			return ret;
 		} else {
-			fput_light(file, put_needed);
+			fput(file);
 		}
 	}
 #ifdef CONFIG_MSM_MULTIMEDIA_USE_ION
 		*srcp_ihdl = ion_import_dma_buf(mfd->iclient, img->memory_id);
-		if (IS_ERR_OR_NULL(*srcp_ihdl))
-			return PTR_ERR(*srcp_ihdl);
+		if (IS_ERR_OR_NULL(*srcp_ihdl)) {
+			*len = 0;
+			return IS_ERR(*srcp_ihdl) ? PTR_ERR(*srcp_ihdl) : -EINVAL;
+		}
 
 		if (!ion_phys(mfd->iclient, *srcp_ihdl, start, (size_t *) len))
 			return ret;
-		 else
-			return -EINVAL;
+		ion_free(mfd->iclient, *srcp_ihdl);
+		*srcp_ihdl = NULL;
+		*len = 0;
+		return -EINVAL;
 #endif
 
 }
 
 void put_img(struct file *p_src_file, struct ion_handle *p_ihdl)
 {
+	if (p_src_file)
+		fput(p_src_file);
 #ifdef CONFIG_MSM_MULTIMEDIA_USE_ION
 	if (!IS_ERR_OR_NULL(p_ihdl))
 		ion_free(ppp_display_iclient, p_ihdl);
