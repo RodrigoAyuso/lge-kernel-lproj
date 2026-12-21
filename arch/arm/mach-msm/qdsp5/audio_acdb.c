@@ -1219,6 +1219,11 @@ static s32 acdb_get_calibration(void)
 			msleep(500);
 			iterations++;
 		} else if (acdb_data.acdb_result.result == ACDB_RES_SUCCESS) {
+			/* Diagnostic build: ACDB IDs need not match CAD endpoints.
+			 * Log availability, not calibration contents or addresses. */
+			pr_info("FM_DIAG: ACDB table id=%u rate=%u bytes=%u rc=%d\n",
+				acdb_cmd.device_id, acdb_cmd.sample_rate_id,
+				acdb_data.acdb_result.used_bytes, result);
 			MM_DBG("Modem query for acdb values is successful"\
 					" (iterations = %d)\n", iterations);
 			acdb_data.acdb_state |= CAL_DATA_READY;
@@ -1234,6 +1239,9 @@ static s32 acdb_get_calibration(void)
 	MM_ERR("ACDB=> AUDCAL SW on modem is not in intiailized state (%d)\n",
 			acdb_data.acdb_result.result);
 error:
+	pr_warn("FM_DIAG: ACDB table unavailable id=%u rate=%u rpc_rc=%d result=%d\n",
+		acdb_cmd.device_id, acdb_cmd.sample_rate_id, result,
+		(int)acdb_data.acdb_result.result);
 	result = -EINVAL;
 	return result;
 }

@@ -315,7 +315,7 @@ static long snd_cad_ioctl(struct file *file, unsigned int cmd,
 		unsigned long arg)
 {
 	struct snd_cad_set_device_msg dmsg;
-	struct snd_cad_set_volume_msg vmsg;
+	struct snd_cad_set_volume_msg vmsg = { };
 
 	struct msm_cad_device_config dev;
 	struct msm_cad_volume_config vol;
@@ -370,8 +370,11 @@ static long snd_cad_ioctl(struct file *file, unsigned int cmd,
 			break;
 		}
 
-		vmsg.args.device.rx_device = cpu_to_be32(dev.device.rx_device);
-		vmsg.args.device.tx_device = cpu_to_be32(dev.device.tx_device);
+		vmsg.args.device.rx_device = cpu_to_be32(vol.device.rx_device);
+		vmsg.args.device.tx_device = cpu_to_be32(vol.device.tx_device);
+		/* CAD voice volume applies to the paired RX/TX route. */
+		vmsg.args.device.pathtype = cpu_to_be32(
+			vol.method == SND_METHOD_VOICE ? CAD_DEVICE_PATH_RX_TX : CAD_DEVICE_PATH_RX);
 		vmsg.args.method = cpu_to_be32(vol.method);
 		if (vol.method != SND_METHOD_VOICE &&
 				vol.method != SND_METHOD_MIDI) {
@@ -603,7 +606,7 @@ struct miscdevice snd_cad_misc = {
 static long snd_cad_vol_enable(const char *arg)
 {
 	struct snd_cad_sys_ctxt *snd_cad_sys = &the_snd_cad_sys;
-	struct snd_cad_set_volume_msg vmsg;
+	struct snd_cad_set_volume_msg vmsg = { };
 	struct msm_cad_volume_config vol;
 	int rc = 0;
 
@@ -618,6 +621,9 @@ static long snd_cad_vol_enable(const char *arg)
 
 	vmsg.args.device.rx_device = cpu_to_be32(vol.device.rx_device);
 	vmsg.args.device.tx_device = cpu_to_be32(vol.device.tx_device);
+	/* CAD voice volume applies to the paired RX/TX route. */
+	vmsg.args.device.pathtype = cpu_to_be32(
+		vol.method == SND_METHOD_VOICE ? CAD_DEVICE_PATH_RX_TX : CAD_DEVICE_PATH_RX);
 	vmsg.args.method = cpu_to_be32(vol.method);
 	if (vol.method != SND_METHOD_VOICE && vol.method != SND_METHOD_MIDI) {
 		MM_ERR("snd_cad_ioctl set volume: invalid method\n");

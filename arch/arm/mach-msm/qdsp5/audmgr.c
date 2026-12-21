@@ -220,6 +220,11 @@ static void process_audmgr_callback(struct audmgr_global *amg,
 		MM_INFO("rpc DEVICE_INFO\n");
 		if (!amg->cad)
 			break;
+		if (len < (int)sizeof(*temp)) {
+			pr_warn("FM_DIAG: truncated AUDMGR DEVICE_INFO (%d bytes)\n",
+				len);
+			break;
+		}
 		temp = (struct rpc_audmgr_cb_device_info *)args;
 		am = (struct audmgr *) be32_to_cpu(temp->client_data);
 		if (!am)
@@ -243,6 +248,14 @@ static void process_audmgr_callback(struct audmgr_global *amg,
 					be32_to_cpu(temp->d.mic_mute);
 		am->evt.dev_type.volume =
 					be32_to_cpu(temp->d.volume);
+		if (am->evt.session_info == SESSION_PLAYBACK)
+			pr_info("FM_DIAG: AUDMGR playback rx=%u tx=%u "
+				"ear_mute=%u mic_mute=%u volume=%u\n",
+				be32_to_cpu(temp->d.rx_device),
+				be32_to_cpu(temp->d.tx_device),
+				am->evt.dev_type.ear_mute,
+				am->evt.dev_type.mic_mute,
+				am->evt.dev_type.volume);
 		break;
 	case RPC_AUDMGR_STATUS_DEVICE_CONFIG:
 		MM_ERR("rpc DEVICE_CONFIG\n");
