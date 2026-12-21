@@ -344,6 +344,34 @@ static void config_pcm_i2s_mode(int mode)
 	iounmap(cfg_ptr);
 }
 
+/* Read back the Bahama pin-mode registers through the existing MFD bus.
+ * Do not change mode, drive strength, pin direction or clock ownership. */
+static void fm_diag_pin_modes(void)
+{
+	struct marimba config = { .mod_id = SLAVE_ID_BAHAMA };
+	u8 reg, value;
+	int rc;
+
+	for (reg = BT_PCM_BCLK_MODE; reg <= BT_PCM_SYNC_MODE; reg++) {
+		rc = marimba_read(&config, reg, &value, 1);
+		if (rc < 0)
+			pr_warn("FM_DIAG: BT pin reg 0x%02x read error %d\n",
+				reg, rc);
+		else
+			pr_info("FM_DIAG: BT pin reg 0x%02x=0x%02x (requested 0x%02x)\n",
+				reg, value, I2C_PIN_CTL);
+	}
+	for (reg = FM_I2S_SD_MODE; reg <= FM_I2S_SCK_MODE; reg++) {
+		rc = marimba_read(&config, reg, &value, 1);
+		if (rc < 0)
+			pr_warn("FM_DIAG: I2S pin reg 0x%02x read error %d\n",
+				reg, rc);
+		else
+			pr_info("FM_DIAG: I2S pin reg 0x%02x=0x%02x (requested 0x%02x)\n",
+				reg, value, I2C_NORMAL);
+	}
+}
+
 static int config_i2s(int mode)
 {
 	int pin, rc = 0;
@@ -365,9 +393,15 @@ static int config_i2s(int mode)
 					fm_i2s_config_power_on[pin],
 					GPIO_CFG_ENABLE
 					);
-				if (rc < 0)
+				if (rc < 0) {
+					pr_err("FM_DIAG: I2S GPIO config index=%d rc=%d\n",
+						pin, rc);
 					return rc;
+				}
 			}
+		pr_info("FM_DIAG: LGE I2S TLMM configuration accepted, pins=%u\n",
+			(unsigned int)ARRAY_SIZE(fm_i2s_config_power_on));
+		fm_diag_pin_modes();
 	} else if (mode == FM_I2S_OFF) {
 		pr_err("%s mode = FM_I2S_OFF", __func__);
 		rc = switch_pcm_i2s_reg_mode(1);
