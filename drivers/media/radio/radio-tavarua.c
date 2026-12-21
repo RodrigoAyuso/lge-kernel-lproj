@@ -130,6 +130,67 @@ struct tavarua_device {
  * Module Parameters
  **************************************************************************/
 
+#ifdef CONFIG_MACH_MSM7X25A_V3
+#include <linux/gpio.h>
+
+/*
+ * Vee3 only. Sample input levels on demand, with the mux untouched.
+ * No audio samples are stored. These are observed transitions, not rates.
+ * An alternate function can hide a live pin from GPIO readback.
+ */
+static atomic_t vee3_fm_digital = ATOMIC_INIT(0);
+static bool vee3_fm_no_soft;
+module_param_named(vee3_fm_no_soft, vee3_fm_no_soft, bool, 0600);
+MODULE_PARM_DESC(vee3_fm_no_soft, "Skip RX soft mute at startup while enabled");
+
+static int vee3_fm_activity_get(char *buf, const struct kernel_param *kp)
+{
+	static const unsigned int pins[] = { 68, 70, 71 };
+	unsigned int changes[3] = { 0, 0, 0 };
+	unsigned int high[3] = { 0, 0, 0 };
+	int prev[3] = { 0, 0, 0 };
+	unsigned int i, k;
+	int level;
+
+	(void)kp;
+	if (!atomic_read(&vee3_fm_digital))
+		return scnprintf(buf, PAGE_SIZE, "FM68: digital RX inactive\n");
+
+	for (k = 0; k < ARRAY_SIZE(pins); k++)
+		if (!gpio_is_valid(pins[k]) || gpio_cansleep(pins[k]))
+			return -ENODEV;
+
+	for (i = 0; i < 512; i++) {
+		if (!atomic_read(&vee3_fm_digital))
+			return -EAGAIN;
+		for (k = 0; k < ARRAY_SIZE(pins); k++) {
+			level = gpio_get_value(pins[k]);
+			if (level < 0)
+				return level;
+			level = !!level;
+			high[k] += level;
+			if (i && level != prev[k])
+				changes[k]++;
+			prev[k] = level;
+		}
+		/* Vary the interval to reduce sampling at a fixed phase. */
+		if (!(i & 15))
+			udelay(1 + ((i >> 4) & 3));
+	}
+	return scnprintf(buf, PAGE_SIZE,
+		"FM68: n=512 changes sd68=%u ws70=%u sck71=%u "
+		"high sd68=%u ws70=%u sck71=%u\n",
+		changes[0], changes[1], changes[2],
+		high[0], high[1], high[2]);
+}
+
+static const struct kernel_param_ops vee3_fm_activity_ops = {
+	.get = vee3_fm_activity_get,
+};
+module_param_cb(vee3_fm_activity, &vee3_fm_activity_ops, NULL, 0400);
+MODULE_PARM_DESC(vee3_fm_activity, "Vee3 RX pin activity, read only");
+#endif
+
 /* Radio Nr */
 static int radio_nr = -1;
 module_param(radio_nr, int, 0);
@@ -297,6 +358,8 @@ static int tavarua_write_register(struct tavarua_device *radio,
 			unsigned char offset, unsigned char value)
 {
 	int retval;
+	int read_rc;
+	unsigned char actual;
 
 	if (unlikely(radio == NULL)) {
 		FMDERR("%s:radio is null", __func__);
@@ -318,6 +381,22 @@ static int tavarua_write_register(struct tavarua_device *radio,
 			FMDBG_I2C("%02x ", radio->registers[offset]);
 		}
 		FMDBG_I2C(" ]\n");
+	}
+	/* Observe every RX IOCTRL write, including stock JNI mute changes.
+	 * Diagnostic only: do not replace the original ioctl return value.
+	 */
+	if (retval >= 0 && offset == IOCTRL &&
+	    (radio->registers[RDCTRL] & FM_RECV)) {
+		read_rc = tavarua_read_registers(radio, IOCTRL, 1);
+		if (read_rc < 0) {
+			pr_warn("FM67: IOCTRL readback failed rc=%d\n", read_rc);
+		} else {
+			actual = radio->registers[IOCTRL];
+			pr_info("FM67: IOCTRL requested=0x%02x actual=0x%02x "
+				"hard=%u soft=%u\n", value, actual,
+				(unsigned int)(actual & IOC_HRD_MUTE),
+				(unsigned int)!!(actual & IOC_SFT_MUTE));
+		}
 	}
 	return retval;
 }
@@ -2328,6 +2407,9 @@ static int tavarua_fops_release(struct file *file)
 
 	FMDBG("In %s", __func__);
 
+#ifdef CONFIG_MACH_MSM7X25A_V3
+	atomic_set(&vee3_fm_digital, 0);
+#endif
 	FMDBG("%s, Disabling the IRQs\n", __func__);
 	/* disable irq */
 	retval = tavarua_disable_irq(radio);
@@ -3089,7 +3171,18 @@ static int tavarua_vidioc_g_ctrl(struct file *file, void *priv,
 	case V4L2_CID_AUDIO_VOLUME:
 		break;
 	case V4L2_CID_AUDIO_MUTE:
-		ctrl->value = radio->registers[IOCTRL] & 0x03 ;
+		/* Read the receiver, not only the driver's cached mute state. */
+		if (radio->registers[RDCTRL] & FM_RECV) {
+			retval = tavarua_read_registers(radio, IOCTRL, 1);
+			if (retval < 0)
+				return retval;
+			pr_info("FM_DIAG: RX IOCTRL=0x%02x hard_mute=%u soft_mute=%u\n",
+				radio->registers[IOCTRL],
+				(unsigned int)(radio->registers[IOCTRL] & IOC_HRD_MUTE),
+				(unsigned int)!!(radio->registers[IOCTRL] & IOC_SFT_MUTE));
+			retval = 0;
+		}
+		ctrl->value = radio->registers[IOCTRL] & 0x03;
 		break;
 	case V4L2_CID_PRIVATE_TAVARUA_SRCHMODE:
 		ctrl->value = radio->registers[SRCHCTRL] & SRCH_MODE;
@@ -3496,6 +3589,11 @@ static int tavarua_vidioc_s_ctrl(struct file *file, void *priv,
 				/* Enabling 'SoftMute' & 'SignalBlending' */
 				value = (radio->registers[IOCTRL] |
 				    IOC_SFT_MUTE | IOC_SIG_BLND);
+#ifdef CONFIG_MACH_MSM7X25A_V3
+				if (ctrl->value == FM_RECV && vee3_fm_no_soft &&
+				    radio->chipID == BAHAMA_2_0)
+					value &= ~IOC_SFT_MUTE;
+#endif
 				retval = tavarua_write_register(radio,
 					IOCTRL, value);
 				if (retval < 0)
@@ -3505,6 +3603,9 @@ static int tavarua_vidioc_s_ctrl(struct file *file, void *priv,
 		}
 		/* check if off */
 		else if ((ctrl->value == FM_OFF) && radio->registers[RDCTRL]) {
+#ifdef CONFIG_MACH_MSM7X25A_V3
+			atomic_set(&vee3_fm_digital, 0);
+#endif
 			radio->spur_table_size = 0;
 			FMDBG("%s: turning off...\n", __func__);
 			tavarua_write_register(radio, RDCTRL, ctrl->value);
@@ -4723,41 +4824,42 @@ FUNCTION:  tavarua_set_audio_path
 int tavarua_set_audio_path(int digital_on, int analog_on)
 {
 	struct tavarua_device *radio = private_data;
-	int rx_on = radio->registers[RDCTRL] & FM_RECV;
-	int retval = 0;
+	int rx_on, retval;
+	unsigned char audioctrl, actual;
+	const unsigned char mask = AUDIORX_ANALOG_MASK | AUDIORX_DIGITAL_MASK |
+				  AUDIOTX_MASK | I2SCTRL_MASK;
 
-	if (unlikely(radio == NULL)) {
+	if (unlikely(radio == NULL || radio->pdata == NULL)) {
 		FMDERR("%s:radio is null", __func__);
 		return -EINVAL;
 	}
 
+#ifdef CONFIG_MACH_MSM7X25A_V3
+	atomic_set(&vee3_fm_digital, 0);
+#endif
+	rx_on = radio->registers[RDCTRL] & FM_RECV;
+	audioctrl = radio->registers[AUDIOCTRL];
+
 	/* RX */
 	FMDBG("%s: digital: %d analog: %d\n", __func__, digital_on, analog_on);
-	if ((radio->pdata != NULL) && (radio->pdata->config_i2s_gpio != NULL)) {
-		if (digital_on) {
-			retval = radio->pdata->config_i2s_gpio(FM_I2S_ON);
-			if (retval) {
-				pr_err("%s: config_i2s_gpio failed\n",
-								__func__);
-			}
-		} else {
-			retval = radio->pdata->config_i2s_gpio(FM_I2S_OFF);
-			if (retval) {
-				pr_err("%s: config_i2s_gpio failed\n",
-								__func__);
-			}
+	if (radio->pdata->config_i2s_gpio != NULL) {
+		retval = radio->pdata->config_i2s_gpio(digital_on ?
+						      FM_I2S_ON : FM_I2S_OFF);
+		if (retval) {
+			pr_err("FM_DIAG: config_i2s_gpio failed: %d\n", retval);
+			return retval < 0 ? retval : -EIO;
 		}
 	}
 
-	SET_REG_FIELD(radio->registers[AUDIOCTRL],
+	SET_REG_FIELD(audioctrl,
 		((rx_on && analog_on) ? 1 : 0),
 		AUDIORX_ANALOG_OFFSET,
 		AUDIORX_ANALOG_MASK);
-	SET_REG_FIELD(radio->registers[AUDIOCTRL],
+	SET_REG_FIELD(audioctrl,
 		((rx_on && digital_on) ? 1 : 0),
 		AUDIORX_DIGITAL_OFFSET,
 		AUDIORX_DIGITAL_MASK);
-	SET_REG_FIELD(radio->registers[AUDIOCTRL],
+	SET_REG_FIELD(audioctrl,
 		(rx_on ? 0 : 1),
 		AUDIOTX_OFFSET,
 		AUDIOTX_MASK);
@@ -4776,21 +4878,44 @@ int tavarua_set_audio_path(int digital_on, int analog_on)
 
 	if (!radio->pdata->is_fm_soc_i2s_master) {
 		FMDBG("FM SoC is I2S Slave\n");
-		SET_REG_FIELD(radio->registers[AUDIOCTRL],
+		SET_REG_FIELD(audioctrl,
 		(0),
 		I2SCTRL_OFFSET,
 		I2SCTRL_MASK);
 	} else {
 		FMDBG("FM SoC is I2S Master\n");
-		SET_REG_FIELD(radio->registers[AUDIOCTRL],
+		SET_REG_FIELD(audioctrl,
 		(1),
 		I2SCTRL_OFFSET,
 		I2SCTRL_MASK);
 	}
-	FMDBG("%s: %x\n", __func__, radio->registers[AUDIOCTRL]);
-	return tavarua_write_register(radio, AUDIOCTRL,
-					radio->registers[AUDIOCTRL]);
+	retval = tavarua_write_register(radio, AUDIOCTRL, audioctrl);
+	if (retval < 0)
+		return retval;
 
+	/* Preserve the legacy TX path; verify the hardware register for RX. */
+	if (!rx_on)
+		return retval;
+	retval = tavarua_read_registers(radio, AUDIOCTRL, 1);
+	if (retval < 0) {
+		pr_err("FM_DIAG: AUDIOCTRL readback failed: %d\n", retval);
+		return retval;
+	}
+	actual = radio->registers[AUDIOCTRL];
+	pr_info("FM_DIAG: AUDIOCTRL requested=0x%02x actual=0x%02x "
+		"digital=%d analog=%d i2s_master=%d\n",
+		audioctrl, actual, !!digital_on, !!analog_on,
+		!!radio->pdata->is_fm_soc_i2s_master);
+	if ((audioctrl & mask) != (actual & mask)) {
+		pr_err("FM_DIAG: AUDIOCTRL audio-path readback mismatch\n");
+		return -EIO;
+	}
+#ifdef CONFIG_MACH_MSM7X25A_V3
+	if (radio->chipID == BAHAMA_2_0 && (actual & AUDIORX_DIGITAL_MASK))
+		atomic_set(&vee3_fm_digital, 1);
+#endif
+
+	return 0;
 }
 
 /*==============================================================
