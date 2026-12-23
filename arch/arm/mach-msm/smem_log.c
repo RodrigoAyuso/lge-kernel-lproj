@@ -16,6 +16,7 @@
 
 #include <linux/slab.h>
 #include <linux/uaccess.h>
+#include <linux/vmalloc.h>
 #include <linux/module.h>
 #include <linux/fs.h>
 #include <linux/miscdevice.h>
@@ -1876,7 +1877,6 @@ static int debug_dump_voters(char *buf, int max, uint32_t cont)
 	return _debug_dump_voters(buf, max);
 }
 
-static char debug_buffer[EVENTS_PRINT_SIZE];
 
 static ssize_t debug_read(struct file *file, char __user *buf,
 			  size_t count, loff_t *ppos)
@@ -1884,6 +1884,11 @@ static ssize_t debug_read(struct file *file, char __user *buf,
 	int r;
 	int bsize = 0;
 	int (*fill)(char *, int, uint32_t) = file->private_data;
+	/* 312 KB that only a reader of this debugfs file needs */
+	char *debug_buffer = vmalloc(EVENTS_PRINT_SIZE);
+
+	if (!debug_buffer)
+		return -ENOMEM;
 	if (!(*ppos)) {
 		bsize = fill(debug_buffer, EVENTS_PRINT_SIZE, 0);
 
@@ -1894,6 +1899,7 @@ static ssize_t debug_read(struct file *file, char __user *buf,
 	DBG("%s: count %d ppos %d\n", __func__, count, (unsigned int)*ppos);
 	r =  simple_read_from_buffer(buf, count, ppos, debug_buffer,
 				     bsize);
+	vfree(debug_buffer);
 	return r;
 }
 
