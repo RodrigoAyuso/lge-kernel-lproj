@@ -34,6 +34,7 @@
 #include <linux/hardirq.h> /* for BUG_ON(!in_atomic()) only */
 #include <linux/memcontrol.h>
 #include <linux/cleancache.h>
+#include <linux/moduleparam.h>
 #include "internal.h"
 
 /*
@@ -1552,6 +1553,22 @@ static int page_cache_read(struct file *file, pgoff_t offset)
 #define MMAP_LOTSAMISS  (100)
 
 /*
+ * Upper limit, in KB, for what a page fault on a mapped file reads around the
+ * missing page; 0 means no limit but the device readahead. Faults on code and
+ * mapped APKs are mostly random, so with little RAM a large window evicts pages
+ * that are in use to bring in pages that are not. read() is not affected.
+ */
+static unsigned int mmap_readaround_kb = 32;
+module_param(mmap_readaround_kb, uint, S_IRUGO | S_IWUSR);
+
+static unsigned long mmap_ra_pages(struct file_ra_state *ra)
+{
+	unsigned long limit = mmap_readaround_kb >> (PAGE_SHIFT - 10);
+
+	return limit ? min_t(unsigned long, ra->ra_pages, limit) : ra->ra_pages;
+}
+
+/*
  * Synchronous readahead happens when we don't even find
  * a page in the page cache at all.
  */
@@ -1589,7 +1606,7 @@ static void do_sync_mmap_readahead(struct vm_area_struct *vma,
 	/*
 	 * mmap read-around
 	 */
-	ra_pages = max_sane_readahead(ra->ra_pages);
+	ra_pages = max_sane_readahead(mmap_ra_pages(ra));
 	ra->start = max_t(long, 0, offset - ra_pages / 2);
 	ra->size = ra_pages;
 	ra->async_size = ra_pages / 4;
@@ -1614,8 +1631,9 @@ static void do_async_mmap_readahead(struct vm_area_struct *vma,
 	if (ra->mmap_miss > 0)
 		ra->mmap_miss--;
 	if (PageReadahead(page))
-		page_cache_async_readahead(mapping, ra, file,
-					   page, offset, ra->ra_pages);
+		page_cache_async_readahead(mapping, ra, file, page, offset,
+					   VM_SequentialReadHint(vma) ?
+					   ra->ra_pages : mmap_ra_pages(ra));
 }
 
 /**
