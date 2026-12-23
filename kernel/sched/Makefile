@@ -1,3 +1,6 @@
+# Hot path: the rest of the kernel is built for size.
+ccflags-y += -O2
+
 ifdef CONFIG_FUNCTION_TRACER
 CFLAGS_REMOVE_clock.o = -pg
 endif

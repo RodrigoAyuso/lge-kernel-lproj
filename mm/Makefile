@@ -1,3 +1,6 @@
+# Hot path: the rest of the kernel is built for size.
+ccflags-y += -O2
+
 #
 # Makefile for the linux memory manager.
 #

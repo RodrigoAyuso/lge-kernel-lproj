@@ -1,4 +1,6 @@
 ccflags-y := -Iinclude/drm -Idrivers/gpu/msm
+# Hot path: the rest of the kernel is built for size.
+ccflags-y += -O2
 
 msm_kgsl_core-y = \
 	kgsl.o \
