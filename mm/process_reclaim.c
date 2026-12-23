@@ -129,9 +129,6 @@ static void swap_fn(struct work_struct *work)
 		if (tsk->flags & PF_KTHREAD)
 			continue;
 
-		if (test_task_flag(tsk, TIF_MEMDIE))
-			continue;
-
 		p = find_lock_task_mm(tsk);
 		if (!p)
 			continue;
@@ -146,6 +143,10 @@ static void swap_fn(struct work_struct *work)
 		task_unlock(p);
 
 		if (tasksize <= 0)
+			continue;
+
+		/* Walks every thread; do it only for tasks that may be selected */
+		if (test_task_flag(tsk, TIF_MEMDIE))
 			continue;
 
 		if (si == MAX_SWAP_TASKS) {
