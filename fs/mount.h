@@ -8,6 +8,7 @@ struct mnt_namespace {
 	struct list_head	list;
 	wait_queue_head_t poll;
 	int event;
+	unsigned int proc_id;		/* tells namespaces apart in /proc/<pid>/ns/mnt */
 };
 
 struct mnt_pcp {

@@ -24,10 +24,44 @@ static const struct proc_ns_operations *ns_entries[] = {
 #ifdef CONFIG_IPC_NS
 	&ipcns_operations,
 #endif
+	&mntns_operations,
 };
 
 static const struct file_operations ns_file_operations = {
 	.llseek		= no_llseek,
+};
+
+/*
+ * Newer kernels have links here whose text identifies the namespace, and vold compares
+ * it. The file itself has to stay a regular one, as setns() expects here.
+ */
+static int proc_ns_readlink(struct dentry *dentry, char __user *buffer, int buflen)
+{
+	struct proc_inode *ei = PROC_I(dentry->d_inode);
+	char name[32];
+
+	if (!ei->ns_ops->id)
+		return -EINVAL;
+
+	snprintf(name, sizeof(name), "%s:[%u]", ei->ns_ops->name,
+		 ei->ns_ops->id(ei->ns));
+	return vfs_readlink(dentry, buffer, buflen, name);
+}
+
+static const struct inode_operations proc_ns_inode_operations = {
+	.readlink	= proc_ns_readlink,
+	.setattr	= proc_setattr,
+};
+
+/* A task can change its namespace, and a cached entry would also keep the old one alive */
+static int proc_ns_delete_dentry(const struct dentry *dentry)
+{
+	return 1;
+}
+
+static const struct dentry_operations proc_ns_dentry_operations = {
+	.d_revalidate	= pid_revalidate,
+	.d_delete	= proc_ns_delete_dentry,
 };
 
 static struct dentry *proc_ns_instantiate(struct inode *dir,
@@ -49,11 +83,12 @@ static struct dentry *proc_ns_instantiate(struct inode *dir,
 
 	ei = PROC_I(inode);
 	inode->i_mode = S_IFREG|S_IRUSR;
+	inode->i_op   = &proc_ns_inode_operations;
 	inode->i_fop  = &ns_file_operations;
 	ei->ns_ops    = ns_ops;
 	ei->ns	      = ns;
 
-	d_set_d_op(dentry, &pid_dentry_operations);
+	d_set_d_op(dentry, &proc_ns_dentry_operations);
 	d_add(dentry, inode);
 	/* Close the race of the process dying before we return the dentry */
 	if (pid_revalidate(dentry, NULL))
