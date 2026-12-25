@@ -224,11 +224,6 @@ static char *msm_fb_vreg[] = {
 
 static int mddi_power_save_on;
 
-#ifdef CONFIG_MACH_MSM7X25A_V1
-extern int lge_rt8966a_backlight_control(int onoff);
-extern int StatusBacklightOnOff;
-#endif
-
 static int ebi2_tovis_power_save(int on)
 {
 	struct regulator *vreg;
@@ -243,13 +238,9 @@ static int ebi2_tovis_power_save(int on)
 
 	if (on)
 		REGULATOR_OP(msm_fb_vreg[1], enable, 2800000);
-	else {
-#ifdef CONFIG_MACH_MSM7X25A_V1
-		lge_rt8966a_backlight_control(0);
-		StatusBacklightOnOff = 0;
-#endif
+	else
 		REGULATOR_OP(msm_fb_vreg[1], disable, 2800000);
-	}
+
 	return 0;
 }
 

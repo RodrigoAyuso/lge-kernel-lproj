@@ -693,7 +693,7 @@ int lge_rt8966a_backlight_control( int onoff )
 {
 	int err;
 
-	pr_info("%s : msm_proc_comm(PCOM_RT8966A_BACKLIGHT_CONTROL) called. onoff=%d\n", __func__, onoff);
+	pr_debug("%s : msm_proc_comm(PCOM_RT8966A_BACKLIGHT_CONTROL) called. onoff=%d\n", __func__, onoff);
 
 	err = msm_proc_comm(PCOM_RT8966A_BACKLIGHT_CONTROL, &onoff, NULL);
 	
@@ -732,7 +732,7 @@ int lge_rt8966a_backlight_set_level( int scale, int level )
 {
 	int err;
 
-	pr_info("%s : msm_proc_comm(PCOM_RT8966A_BACKLIGHT_SET_LEVEL) called. scale =%d level=%d\n", __func__, scale, level);
+	pr_debug("%s : msm_proc_comm(PCOM_RT8966A_BACKLIGHT_SET_LEVEL) called. scale =%d level=%d\n", __func__, scale, level);
 
 	err = msm_proc_comm(PCOM_RT8966A_BACKLIGHT_SET_LEVEL, &scale, &level);
 	

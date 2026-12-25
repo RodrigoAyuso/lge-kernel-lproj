@@ -33,6 +33,7 @@ int lge_rt8966a_ldo_set_level(int ldo_id, int level);
 #endif /* !CONFIG_MINIABB_REGULATOR */
 int lge_rt8966a_backlight_control(int onoff);
 int lge_rt8966a_backlight_set_level(int scale, int level);
+void lge_rt8966_set_panel_state(bool on);
 #endif /* CONFIG_MACH_MSM7X25A_V1 */
 
 #endif/*__LGE_PROC_COMM_H__*/
