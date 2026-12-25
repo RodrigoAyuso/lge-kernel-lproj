@@ -22,6 +22,7 @@
 #include <linux/miscdevice.h>
 #include <linux/msm_audio.h>
 #include <mach/debug_mm.h>
+#include <media/tavarua.h>
 
 #include "audmgr.h"
 
@@ -90,6 +91,10 @@ static long audio_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 		rc = audio_disable(audio);
 		audio->running = 0;
 		audio->enabled = 0;
+		break;
+	case AUDIO_FLUSH:
+		/* The route is open: make sure that the FM chip clocks it */
+		rc = audio->enabled ? tavarua_restart_i2s() : -EINVAL;
 		break;
 
 	default:

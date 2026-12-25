@@ -130,6 +130,10 @@ struct tavarua_device {
  * Module Parameters
  **************************************************************************/
 
+#ifdef CONFIG_MACH_MSM7X25A_V1
+#include <linux/gpio.h>
+#endif
+
 #ifdef CONFIG_MACH_MSM7X25A_V3
 #include <linux/gpio.h>
 
@@ -4917,6 +4921,69 @@ int tavarua_set_audio_path(int digital_on, int analog_on)
 
 	return 0;
 }
+
+#ifdef CONFIG_MACH_MSM7X25A_V1
+#define FM_I2S_WS_GPIO		70
+#define FM_I2S_RESTART_MS	150
+#define FM_I2S_TRIES		3
+
+/* The pin can be read back while the alternate function is selected. */
+static bool tavarua_i2s_running(void)
+{
+	int i, level, prev = -1, changes = 0;
+
+	for (i = 0; i < 256; i++) {
+		level = !!gpio_get_value(FM_I2S_WS_GPIO);
+		if (prev >= 0 && level != prev)
+			changes++;
+		prev = level;
+		udelay(2);
+	}
+	return changes > 4;
+}
+
+/*
+ * The receiver is the master of the I2S bus. After power up its clock can stay
+ * stopped although AUDIOCTRL already selects the digital output, and then the
+ * modem plays nothing at all. Once the route of the modem is open, turning the
+ * digital output off and on starts the clock.
+ */
+int tavarua_restart_i2s(void)
+{
+	struct tavarua_device *radio = private_data;
+	unsigned char audioctrl;
+	int retval = 0, i;
+
+	if (radio == NULL)
+		return -ENODEV;
+
+	mutex_lock(&radio->lock);
+	audioctrl = radio->registers[AUDIOCTRL];
+	if (!(radio->registers[RDCTRL] & FM_RECV) ||
+	    !(audioctrl & AUDIORX_DIGITAL_MASK)) {
+		retval = -EINVAL;
+		goto out;
+	}
+	for (i = 0; i < FM_I2S_TRIES && !tavarua_i2s_running(); i++) {
+		retval = tavarua_write_register(radio, AUDIOCTRL,
+				audioctrl & ~AUDIORX_DIGITAL_MASK);
+		if (retval < 0)
+			break;
+		msleep(FM_I2S_RESTART_MS);
+		retval = tavarua_write_register(radio, AUDIOCTRL, audioctrl);
+		if (retval < 0)
+			break;
+		msleep(FM_I2S_RESTART_MS);
+	}
+	if (retval >= 0)
+		retval = tavarua_i2s_running() ? 0 : -EIO;
+	pr_info("tavarua: I2S clock %s, restarts=%d\n",
+		retval ? "stopped" : "running", i);
+out:
+	mutex_unlock(&radio->lock);
+	return retval;
+}
+#endif
 
 /*==============================================================
 FUNCTION:  tavarua_probe

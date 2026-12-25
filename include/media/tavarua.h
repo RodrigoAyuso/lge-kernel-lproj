@@ -98,6 +98,13 @@
 #define TAVARUA_AUDIO_OUT_DIGITAL_ON	(1)
 
 int tavarua_set_audio_path(int digital_on, int analog_on);
+#ifdef __KERNEL__
+#if defined(CONFIG_MACH_MSM7X25A_V1) && defined(CONFIG_RADIO_TAVARUA)
+int tavarua_restart_i2s(void);
+#else
+static inline int tavarua_restart_i2s(void) { return -ENOSYS; }
+#endif
+#endif
 
 /* defines and enums*/
 
