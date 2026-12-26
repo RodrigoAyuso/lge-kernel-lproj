@@ -230,8 +230,8 @@ void msm_cpr_disable(void) { }
 #endif
 
 #ifdef CONFIG_DEBUG_FS
-int msm_cpr_debug_init(void *);
+int msm_cpr_debug_init(void *data);
 #else
-static inline int msm_cpr_debug_init(void *) { return 0; }
+static inline int msm_cpr_debug_init(void *data) { return 0; }
 #endif
 #endif /* __ARCH_ARM_MACH_MSM_CPR_H */
